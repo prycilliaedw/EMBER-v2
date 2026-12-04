@@ -206,7 +206,7 @@ Proyek ini adalah aplikasi Laravel; ZIP berisi kode sumber dan data, bukan aplik
 .\scripts\package-windows.ps1
 ```
 
-Arsip dibuat di `dist/EMBER-v2-portable.zip`. Pembuat paket memeriksa data runtime dan memasukkan CSV historis/NRT, batas administrasi yang dipakai matcher, skrip Python, serta sepuluh raster MapBiomas authoritative. File `.env`, akun pengguna, sesi, `.git`, `vendor`, `node_modules`, dan virtual environment Python tidak dimasukkan. Snapshot SQLite berisi data operasional dan CMS dari database lokal saat paket dibuat. Aset web dibangun di laptop penerima saat menjalankan perintah instalasi di bawah.
+Arsip dibuat di `dist/EMBER-v2-portable.zip`. Pembuat paket memeriksa data runtime dan memasukkan CSV historis/NRT, batas administrasi yang dipakai matcher, skrip Python, serta sepuluh raster MapBiomas authoritative. File `.env`, akun pengguna, sesi, `.git`, `vendor`, `node_modules`, dan virtual environment Python tidak dimasukkan. Snapshot SQLite berisi data operasional dan CMS dari database lokal saat paket dibuat. Jalankan scripts/start-windows.ps1 agar aplikasi memakai snapshot ini, membersihkan cache konfigurasi, memigrasikan dan memverifikasi jumlah titik sebelum server dinyalakan. Aset web dibangun otomatis jika belum tersedia.
 
 Pada laptop penerima, ekstrak ZIP lalu jalankan:
 
@@ -216,9 +216,7 @@ composer install
 npm install
 npm run build
 python -m pip install rasterio
-php artisan key:generate
-php artisan migrate --seed
-php artisan serve
+.\scripts\start-windows.ps1
 ```
 
 Buka alamat yang ditampilkan `php artisan serve` (biasanya `http://127.0.0.1:8000`). `.env.example` memakai SQLite dan perintah `python` yang dicari dari PATH, bukan kredensial/path laptop pembuat ZIP. Python harus dapat mengimpor `rasterio` agar klasifikasi dari raster berjalan; tampilan dashboard memakai dataset CSV yang dibundel. Sinkronisasi data terbaru dari NASA FIRMS juga memerlukan API key milik penerima pada `NASA_FIRMS_MAP_KEY`.

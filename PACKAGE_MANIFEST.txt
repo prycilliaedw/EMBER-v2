@@ -9,6 +9,7 @@ The Windows package script creates dist/EMBER-v2-portable.zip. It includes:
 - Sumatra AOI and village boundaries used by the runtime matchers.
 - Python matcher scripts and the ten authoritative MapBiomas Collection 4 rasters.
 - Application source and frontend source; PHP/Composer and Node dependencies are installed on the receiving laptop.
+- A Windows start script that pins the app to the bundled SQLite snapshot and checks the dashboard total before serving.
 
 The package does not include .env, .git, vendor, node_modules, local Python environments, caches, or logs. NASA FIRMS API credentials are not included; a key is needed only to fetch new observations.
 Follow README.md to extract, install dependencies, and run the application.

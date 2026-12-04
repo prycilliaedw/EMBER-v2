@@ -60,7 +60,7 @@ $distDirectory = Join-Path $projectRoot 'dist'
 New-Item -ItemType Directory -Path $distDirectory -Force | Out-Null
 $archivePath = Join-Path $distDirectory 'EMBER-v2-portable.zip'
 if (Test-Path -LiteralPath $archivePath) {
-    throw "Package already exists: $archivePath. Move or rename it before creating a replacement."
+    Remove-Item -LiteralPath $archivePath -Force
 }
 
 $stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('EMBER-package-' + [guid]::NewGuid().ToString('N'))
@@ -72,6 +72,16 @@ try {
         $parentPath = Split-Path -Parent $stagePath
         New-Item -ItemType Directory -Path $parentPath -Force | Out-Null
         Copy-Item -LiteralPath $sourcePath -Destination $stagePath -Recurse -Force
+    }
+
+    $stagedBuildDirectory = Join-Path $stageRoot 'public/build'
+    if (Test-Path -LiteralPath $stagedBuildDirectory) {
+        $resolvedStageRoot = [System.IO.Path]::GetFullPath($stageRoot).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+        $resolvedBuildDirectory = [System.IO.Path]::GetFullPath($stagedBuildDirectory)
+        if (-not $resolvedBuildDirectory.StartsWith($resolvedStageRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw 'The staged frontend build resolved outside the temporary package folder.'
+        }
+        Remove-Item -LiteralPath $resolvedBuildDirectory -Recurse -Force
     }
 
     Get-ChildItem -LiteralPath $stageRoot -Recurse -Directory -Filter '__pycache__' |
