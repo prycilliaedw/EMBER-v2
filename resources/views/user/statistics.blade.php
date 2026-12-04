@@ -403,6 +403,23 @@
             </div>
         </form>
 
+        @if ($filtersActive && $statisticsOverview['total'] === 0)
+            <div class="mb-6 border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="status">
+                @if ($zeroResultContext)
+                    <p class="font-bold">{{ $language === 'en' ? 'No points match the selected FSI classes.' : 'Tidak ada titik yang cocok dengan kelas FSI terpilih.' }}</p>
+                    <p class="mt-1 text-xs leading-5">
+                        {{ $language === 'en' ? 'The other selected filters match '.$zeroResultContext['relaxed_total'].' points. They are excluded by FSI:' : 'Filter lainnya cocok dengan '.$zeroResultContext['relaxed_total'].' titik. Titik tersebut dikecualikan oleh FSI:' }}
+                        @foreach ($zeroResultContext['excluded_fsi'] as $index => $item)
+                            {{ $index > 0 ? ', ' : ' ' }}{{ $item['label'] }} ({{ number_format($item['count']) }})
+                        @endforeach
+                    </p>
+                @else
+                    <p class="font-bold">{{ $language === 'en' ? 'No points match all selected filters.' : 'Tidak ada titik yang cocok dengan seluruh filter terpilih.' }}</p>
+                    <p class="mt-1 text-xs">{{ $language === 'en' ? 'Try relaxing one or more filters, or clear filters to view the full dataset.' : 'Coba longgarkan satu atau beberapa filter, atau hapus filter untuk melihat seluruh dataset.' }}</p>
+                @endif
+            </div>
+        @endif
+
         <div class="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             <article class="rounded-2xl bg-slate-950 p-4 text-white">
                 <p class="text-[9px] font-black uppercase tracking-wider text-slate-400">{{ $language === 'en' ? 'Unique spatial points' : 'Titik spasial unik' }}</p>

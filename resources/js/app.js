@@ -132,9 +132,11 @@ const EmberMap = {
         const rawLocations = Array.isArray(payload)
             ? payload
             : (payload.locations || []);
+        const detailUrlTemplate = payload.detailUrlTemplate || '';
 
         this.locations = rawLocations.map((location) => ({
             ...location,
+            detail_url: location.detail_url || detailUrlTemplate.replace('__LOCATION_ID__', encodeURIComponent(location.id)),
 
             latitude: Number(location.latitude),
             longitude: Number(location.longitude),
@@ -173,14 +175,43 @@ const EmberMap = {
             model_version: location.model_version
                 ? String(location.model_version).trim()
                 : '',
+            _mapYear: String(location.date || '').slice(0, 4),
+            _mapProvince: String(location.provinsi || '').trim().toLocaleLowerCase('id-ID'),
+            _mapRegency: String(location.kabupaten_kota || '').trim().toLocaleLowerCase('id-ID'),
+            _mapDistrict: String(location.kecamatan || '').trim().toLocaleLowerCase('id-ID'),
+            _mapVillage: String(location.desa || '').trim().toLocaleLowerCase('id-ID'),
+            _mapConfidenceClass: location.confidence_class || this.confidenceClass(location.confidence),
+            _mapFsiKey: this.fsiKey(location.fsi_class),
         }));
 
         const locations = this.locations;
+        // Build a geographic grid once so map clicks inspect only nearby points.
+        // The previous implementation projected every record on every click.
+        this.locationGrid = new Map();
+        this.locationGridCellSize = 0.1;
+        locations.forEach((location) => {
+            const lat = Number(location.latitude);
+            const lng = Number(location.longitude);
+            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+            const key = `${Math.floor(lat / this.locationGridCellSize)}:${Math.floor(lng / this.locationGridCellSize)}`;
+            if (!this.locationGrid.has(key)) this.locationGrid.set(key, []);
+            this.locationGrid.get(key).push(location);
+        });
         this.language = payload.language === 'en' ? 'en' : 'id';
+        try {
+            this.authoritativeConfidenceSummary = JSON.parse(
+                document.getElementById('map-confidence-statistics')?.dataset.authoritativeConfidenceSummary || '{}',
+            );
+        } catch {
+            this.authoritativeConfidenceSummary = {};
+        }
         this.initializeQueryState(payload.filters || {});
 
         this.map = L.map(mapElement, {
-            scrollWheelZoom: false,
+            scrollWheelZoom: true,
+            wheelDebounceTime: 40,
+            wheelPxPerZoomLevel: 80,
+            preferCanvas: true,
         }).setView([-2.5, 118], 5);
 
         ['map-year-filter', 'map-status-filter', 'map-drilldown-control', 'map-statistics-panel'].forEach((controlId) => {
@@ -192,10 +223,10 @@ const EmberMap = {
         });
 
         L.tileLayer(
-            'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+            'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
             {
-                maxZoom: 20,
-                attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+                maxZoom: 19,
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
             },
         ).addTo(this.map);
 
@@ -212,6 +243,15 @@ const EmberMap = {
         this.initializeStatusFilter();
         this.initializeBoundaryDrilldown();
         this.initializeBoundaryHover();
+        this.map.on('moveend', () => {
+            if (this.settingInitialView) return;
+            const center = this.map.getCenter();
+            const viewKey = `${this.map.getZoom()}:${center.lat.toFixed(5)}:${center.lng.toFixed(5)}`;
+            if (viewKey === this.lastMarkerViewKey) return;
+            this.lastMarkerViewKey = viewKey;
+            this.renderMarkers(this.getFilteredLocations());
+            this.renderCandidateMarkers();
+        });
         this.map.on('click', (event) => {
             this.handleBoundaryClick(event);
             this.closeLocationDetail();
@@ -284,28 +324,36 @@ const EmberMap = {
         });
 
         this.map.on('zoomend', () => {
-            const zoom = this.map.getZoom();
+            window.clearTimeout(this.zoomUiTimer);
+            this.zoomUiTimer = window.setTimeout(() => {
+                const previousBoundaryState = `${JSON.stringify(this.boundarySelection)}:${this.boundaryPointFocus}`;
+                const zoom = this.map.getZoom();
 
-            if (zoom <= 6) {
-                if (this.preserveQueryProvinceOnInitialZoom) {
-                    this.preserveQueryProvinceOnInitialZoom = false;
-                } else {
-                    this.boundarySelection = { province: null, regency: null, district: null, village: null };
-                    this.boundaryPointFocus = false;
-                    this.focusedLocationLabel = null;
+                if (zoom <= 6) {
+                    if (this.preserveQueryProvinceOnInitialZoom) {
+                        this.preserveQueryProvinceOnInitialZoom = false;
+                    } else {
+                        this.boundarySelection = { province: null, regency: null, district: null, village: null };
+                        this.boundaryPointFocus = false;
+                        this.focusedLocationLabel = null;
+                    }
+                } else if (zoom <= 8) {
+                    this.boundarySelection.regency = null;
+                    this.boundarySelection.district = null;
+                    this.boundarySelection.village = null;
+                } else if (zoom <= 10) {
+                    this.boundarySelection.district = null;
+                    this.boundarySelection.village = null;
                 }
-            } else if (zoom <= 8) {
-                this.boundarySelection.regency = null;
-                this.boundarySelection.district = null;
-                this.boundarySelection.village = null;
-            } else if (zoom <= 10) {
-                this.boundarySelection.district = null;
-                this.boundarySelection.village = null;
-            }
 
-            this.rerenderBoundaryLayers();
-            this.updateBoundaryDrilldownUi();
-            this.applyLocationFilters();
+                this.rerenderBoundaryLayers();
+                this.updateBoundaryDrilldownUi();
+                const boundaryStateChanged = previousBoundaryState !== `${JSON.stringify(this.boundarySelection)}:${this.boundaryPointFocus}`;
+                if (boundaryStateChanged) {
+                    const detailPanel = document.getElementById('map-detail-panel');
+                    this.applyLocationFilters({ closeDetail: detailPanel?.dataset.open !== 'true' });
+                }
+            }, 140);
         });
 
         this.updateBoundaryDrilldownUi();
@@ -510,7 +558,11 @@ const EmberMap = {
         this.focusedLocationLabel = null;
         this.rerenderBoundaryLayers();
         this.updateBoundaryDrilldownUi();
-        this.applyLocationFilters();
+        this.syncQueryState();
+        window.clearTimeout(this.focusStatisticsTimer);
+        this.focusStatisticsTimer = window.setTimeout(() => {
+            this.updateMapStatistics(this.getFilteredLocations());
+        }, 160);
         this.map.fitBounds([[-6.5, 94.5], [6.5, 106.5]], { padding: [36, 36], maxZoom: 6 });
     },
 
@@ -561,8 +613,33 @@ const EmberMap = {
     renderMarkers(locations, { fitView = false } = {}) {
         Object.values(this.markerLayers).forEach((layer) => layer.clearLayers());
         this.visibleDatabaseCoordinates = new Set();
+        this.visibleLocationSet = new Set(locations);
 
-        const bounds = [];
+        if (fitView) {
+            this.settingInitialView = true;
+            const bounds = L.latLngBounds([]);
+            let validCount = 0;
+            locations.forEach((location) => {
+                const lat = Number(location.latitude);
+                const lng = Number(location.longitude);
+                if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+                bounds.extend([lat, lng]);
+                validCount += 1;
+            });
+            if (validCount > 1) {
+                this.map.fitBounds(bounds, { padding: [36, 36], maxZoom: 10, animate: false });
+            } else if (validCount === 1) {
+                this.map.fitBounds([[-6.5, 94.5], [6.5, 106.5]], { padding: [36, 36], maxZoom: 6, animate: false });
+            } else {
+                this.map.setView([-2.5, 118], 5, { animate: false });
+            }
+            this.settingInitialView = false;
+        }
+
+        const viewBounds = this.map.getBounds().pad(0.08);
+        const zoom = this.map.getZoom();
+        const aggregate = zoom <= 9;
+        const buckets = new Map();
 
         locations.forEach((location) => {
             const latitude = Number(location.latitude);
@@ -580,32 +657,49 @@ const EmberMap = {
             if (this.activeLayerKeys.has(layerKey)) {
                 this.visibleDatabaseCoordinates.add(this.coordinateKey(latitude, longitude));
             }
-            const isNrt = layerKey === 'nrt';
-            const marker = L.circleMarker([latitude, longitude], {
-                radius: 3.5,
+            if (!this.activeLayerKeys.has(layerKey) || !viewBounds.contains([latitude, longitude])) return;
+
+            const point = this.map.latLngToContainerPoint([latitude, longitude]);
+            const key = aggregate
+                ? `${layerKey}:${status.color}:${Math.floor(point.x / 12)}:${Math.floor(point.y / 12)}`
+                : `${layerKey}:${status.color}:${location.id ?? Math.random()}`;
+            const bucket = buckets.get(key);
+            if (bucket) {
+                bucket.x += point.x;
+                bucket.y += point.y;
+                bucket.count += 1;
+                bucket.locations.push(location);
+            } else {
+                buckets.set(key, { x: point.x, y: point.y, count: 1, color: status.color, layerKey, locations: [location] });
+            }
+        });
+
+        buckets.forEach((bucket) => {
+            const center = this.map.containerPointToLatLng([bucket.x / bucket.count, bucket.y / bucket.count]);
+            const markerLayer = this.markerLayers[bucket.layerKey] || this.markerLayers.historical;
+            L.circleMarker(center, {
+                radius: aggregate ? Math.min(8, 4 + Math.log2(bucket.count)) : 5,
                 color: '#ffffff',
                 weight: 1.5,
-                fillColor: status.color,
+                fillColor: bucket.color,
                 fillOpacity: 1,
                 interactive: true,
                 bubblingMouseEvents: false,
-            });
-
-            marker.on('click', () => {
-                this.showLocationDetail(location, status);
-                this.focusLocationAtVillageLevel(location);
-            });
-            const fsiText = Number.isFinite(Number(location.fsi_score))
-                ? ` · FSI ${Number(location.fsi_score).toFixed(1)}`
-                : '';
-            const sourceText = isNrt ? ` · ${this.language === 'en' ? 'NASA FIRMS NRT' : 'NASA FIRMS NRT'}` : '';
-            marker.bindTooltip(
-                `${location.desa || (this.language === 'en' ? 'Location point' : 'Titik lokasi')}${fsiText}${sourceText} · ${this.language === 'en' ? 'Click for details' : 'Klik untuk detail'}`,
-                { direction: 'top', offset: [0, -8] },
-            );
-            marker.addTo(this.markerLayers[layerKey] || this.markerLayers.historical);
-            bounds.push([latitude, longitude]);
+            }).on('mouseover', () => { this.map.getContainer().style.cursor = 'pointer'; })
+                .on('mouseout', () => { this.map.getContainer().style.cursor = this.map.getContainer().classList.contains('leaflet-dragging') ? 'grabbing' : 'default'; })
+                .on('click', () => {
+                    if (bucket.locations.length > 1) {
+                        this.map.setView(center, Math.min(12, Math.max(10, zoom + 2)), { animate: false });
+                        return;
+                    }
+                    const location = bucket.locations[0];
+                    this.showLocationDetail(location, this.statusFor(location.confidence));
+                    this.focusLocationAtVillageLevel(location);
+                })
+                .addTo(markerLayer);
         });
+        const center = this.map.getCenter();
+        this.lastMarkerViewKey = `${this.map.getZoom()}:${center.lat.toFixed(5)}:${center.lng.toFixed(5)}`;
 
         const countElement = document.getElementById('map-result-count');
         const emptyElement = document.getElementById('map-filter-empty');
@@ -616,22 +710,6 @@ const EmberMap = {
 
         emptyElement?.classList.toggle('hidden', locations.length > 0);
 
-        if (fitView && bounds.length === 1) {
-            this.map.fitBounds([
-                [-6.5, 94.5],
-                [6.5, 106.5],
-            ], {
-                padding: [36, 36],
-                maxZoom: 6,
-            });
-        } else if (fitView && bounds.length > 1) {
-            this.map.fitBounds(bounds, {
-                padding: [36, 36],
-                maxZoom: 10,
-            });
-        } else if (fitView) {
-            this.map.setView([-2.5, 118], 5);
-        }
     },
 
     initializeLayerControls() {
@@ -664,6 +742,10 @@ const EmberMap = {
         if (!layer) return;
         layer.clearLayers();
         let shown = 0;
+        this.visibleCandidatePoints = [];
+        this.candidateBuckets = new Map();
+        const candidateViewBounds = this.map.getBounds().pad(0.08);
+        const candidateZoom = this.map.getZoom();
         let classEvidence = {};
         try {
             classEvidence = JSON.parse(
@@ -688,26 +770,47 @@ const EmberMap = {
             const candidateFsiKey = this.fsiKey(classContext?.fsi_class);
             if (!this.activeFsiKeys.has(candidateFsiKey)) return;
             if (this.visibleDatabaseCoordinates.has(this.coordinateKey(latitude, longitude))) return;
-            const marker = L.circleMarker([latitude, longitude], {
-                radius: 3.5,
-                color: '#ffffff',
-                weight: 1.5,
-                fillColor: status.color,
-                fillOpacity: 1,
-                interactive: true,
-                bubblingMouseEvents: false,
-            });
-            marker.bindTooltip(
-                this.language === 'en' ? 'Collection 4 sampled candidate · not a verified FIRMS event' : 'Kandidat sampel Collection 4 · bukan kejadian FIRMS terverifikasi',
-                { direction: 'top', offset: [0, -7] },
-            );
-            marker.on('click', () => this.showLocationDetail({ ...candidate, is_candidate: true }, {
-                label: this.language === 'en' ? 'Collection 4 sampled candidate' : 'Kandidat sampel Collection 4',
-                color: status.color,
-            }));
-            marker.addTo(layer);
+            if (!candidateViewBounds.contains([latitude, longitude])) return;
+            this.visibleCandidatePoints.push(candidate);
+            const point = this.map.latLngToContainerPoint([latitude, longitude]);
+            const key = candidateZoom <= 9
+                ? `${status.color}:${Math.floor(point.x / 12)}:${Math.floor(point.y / 12)}`
+                : `${candidate.candidate_id || this.coordinateKey(latitude, longitude)}`;
+            const bucket = this.candidateBuckets.get(key);
+            if (bucket) {
+                bucket.x += point.x;
+                bucket.y += point.y;
+                bucket.count += 1;
+                bucket.points.push(candidate);
+            } else {
+                this.candidateBuckets.set(key, { x: point.x, y: point.y, count: 1, color: status.color, points: [candidate] });
+            }
             shown += 1;
         });
+        this.candidateBuckets.forEach((bucket) => L.circleMarker(
+            this.map.containerPointToLatLng([bucket.x / bucket.count, bucket.y / bucket.count]),
+            {
+                radius: candidateZoom <= 9 ? Math.min(8, 4 + Math.log2(bucket.count)) : 5,
+                color: '#ffffff', weight: 1.5, fillColor: bucket.color, fillOpacity: 1,
+                interactive: true, bubblingMouseEvents: false,
+            },
+        ).on('mouseover', () => { this.map.getContainer().style.cursor = 'pointer'; })
+            .on('mouseout', () => { this.map.getContainer().style.cursor = this.map.getContainer().classList.contains('leaflet-dragging') ? 'grabbing' : 'default'; })
+            .on('click', () => {
+                if (bucket.points.length > 1) {
+                    const center = this.map.containerPointToLatLng([bucket.x / bucket.count, bucket.y / bucket.count]);
+                    this.map.setView(center, Math.min(12, Math.max(10, candidateZoom + 2)), { animate: false });
+                    return;
+                }
+                const candidate = { ...bucket.points[0], is_candidate: true };
+                const status = this.statusFor(candidate.confidence);
+                this.showLocationDetail(candidate, {
+                    key: status.key,
+                    label: this.language === 'en' ? 'Collection 4 sampled candidate' : 'Kandidat sampel Collection 4',
+                    color: status.color,
+                });
+            })
+            .addTo(layer));
         const count = document.getElementById('map-candidate-visible-count');
         if (count) count.textContent = String(shown);
     },
@@ -740,7 +843,7 @@ const EmberMap = {
 
         this.rerenderBoundaryLayers();
         this.updateBoundaryDrilldownUi();
-        this.applyLocationFilters();
+        this.applyLocationFilters({ closeDetail: false });
 
         const villageLayer = this.boundaryLayers.find(({ definition }) => definition.level === 'village');
         const targetZoom = villageLayer
@@ -957,32 +1060,29 @@ const EmberMap = {
      * - Tutupan lahan
      */
     getFilteredLocations() {
+        const normalizeRegion = (value) => String(value || '').trim().toLocaleLowerCase('id-ID');
+        const province = normalizeRegion(this.boundarySelection.province);
+        const regency = normalizeRegion(this.boundarySelection.regency);
+        const district = normalizeRegion(this.boundarySelection.district);
+        const village = normalizeRegion(this.boundarySelection.village);
         return this.locations.filter((location) => {
             const matchesYear = this.selectedYear === 'all'
-                || (
-                    location.date
-                    && String(location.date).slice(0, 4) === String(this.selectedYear)
-                );
-
-            const normalize = (value) => String(value || '')
-                .trim()
-                .toLocaleLowerCase('id-ID');
+                || location._mapYear === String(this.selectedYear);
 
             const matchesProvince = !this.boundarySelection.province
-                || normalize(location.provinsi) === normalize(this.boundarySelection.province);
+                || location._mapProvince === province;
 
             const matchesRegency = !this.boundarySelection.regency
-                || normalize(location.kabupaten_kota) === normalize(this.boundarySelection.regency);
+                || location._mapRegency === regency;
 
             const matchesDistrict = !this.boundarySelection.district
-                || normalize(location.kecamatan) === normalize(this.boundarySelection.district);
+                || location._mapDistrict === district;
 
             const matchesVillage = !this.boundarySelection.village
-                || normalize(location.desa) === normalize(this.boundarySelection.village);
+                || location._mapVillage === village;
 
-            const confidenceClass = location.confidence_class || this.confidenceClass(location.confidence);
-
-            const fsiClass = this.fsiKey(location.fsi_class);
+            const confidenceClass = location._mapConfidenceClass;
+            const fsiClass = location._mapFsiKey;
 
             const matchesConfidence = confidenceClass
                 ? this.activeConfidenceKeys.has(confidenceClass)
@@ -1010,7 +1110,7 @@ const EmberMap = {
      * Terapkan semua filter ke marker peta
      * dan statistik.
      */
-    applyLocationFilters() {
+    applyLocationFilters({ closeDetail = true } = {}) {
         this.syncQueryState();
         const filteredLocations = this.getFilteredLocations();
 
@@ -1019,9 +1119,11 @@ const EmberMap = {
         });
         this.renderCandidateMarkers();
 
-        this.updateMapStatistics();
+        this.updateMapStatistics(filteredLocations);
 
-        this.closeLocationDetail();
+        if (closeDetail) {
+            this.closeLocationDetail();
+        }
     },
 
     /**
@@ -1031,7 +1133,7 @@ const EmberMap = {
      * Statistik dan marker sekarang memakai dataset hasil filter
      * yang sama.
      */
-    updateMapStatistics() {
+    updateMapStatistics(filteredLocations = null) {
         const panel = document.getElementById('map-statistics-panel');
         const donut = document.getElementById('map-yearly-donut');
         const totalElement = document.getElementById('map-yearly-total');
@@ -1050,7 +1152,8 @@ const EmberMap = {
             return;
         }
 
-        this.updateClassStatistics();
+        const mapFilteredLocations = filteredLocations || this.getFilteredLocations();
+        this.updateClassStatistics(mapFilteredLocations);
 
         const statusDefinitions = {
             high: {
@@ -1089,14 +1192,14 @@ const EmberMap = {
          * 3. FSI
          * 4. Tutupan lahan
          */
-        let filteredLocations = this.getFilteredLocations();
+        let filteredStatisticsLocations = mapFilteredLocations;
 
         /**
          * Kalau user sedang memilih provinsi,
          * statistik ikut dibatasi ke provinsi tersebut.
          */
         if (selectedProvinceKey) {
-            filteredLocations = filteredLocations.filter((location) => {
+            filteredStatisticsLocations = filteredStatisticsLocations.filter((location) => {
                 return normalizeRegion(location.provinsi) === selectedProvinceKey;
             });
         }
@@ -1105,24 +1208,14 @@ const EmberMap = {
         // authority. Reuse that same cohort for the unfiltered map summary so
         // the two pages report identical confidence totals. Filtered regional
         // or thematic views still use the matching map records below.
-        const confidencePanel = document.getElementById('map-confidence-statistics');
-        let authoritativeConfidenceRecords = [];
-        try {
-            authoritativeConfidenceRecords = JSON.parse(
-                confidencePanel?.dataset.authoritativeConfidenceRecords || '[]'
-            );
-        } catch (error) {
-            authoritativeConfidenceRecords = [];
-        }
         const useAuthoritativeConfidence = !selectedProvinceKey
             && this.activeConfidenceKeys.size === 3
             && this.activeFsiKeys.size === 6
             && this.activeLandCover === 'all';
         const confidenceRecords = useAuthoritativeConfidence
-            ? authoritativeConfidenceRecords.filter((record) =>
-                this.selectedYear === 'all'
-                || String(record.date || '').slice(0, 4) === String(this.selectedYear)
-            )
+            ? (this.selectedYear === 'all'
+                ? this.authoritativeConfidenceSummary?.all
+                : this.authoritativeConfidenceSummary?.years?.[String(this.selectedYear)])
             : null;
 
         /**
@@ -1134,23 +1227,21 @@ const EmberMap = {
          * - Rendah    = confidence < 30
          * - Belum dinilai = confidence tidak valid
          */
-        const confidenceLocations = filteredLocations.filter((location) =>
+        const confidenceLocations = filteredStatisticsLocations.filter((location) =>
             ['historical', 'nrt'].includes(location.map_layer)
             && this.confidenceClass(location.confidence) !== 'unrated'
         );
         const counts = Object.fromEntries(
             Object.keys(statusDefinitions).map((key) => [key, 0])
         );
-
-        (confidenceRecords || confidenceLocations).forEach((record) => {
-            const statusKey = confidenceRecords
-                ? record.confidence_key
-                : this.confidenceClass(record.confidence);
-
-            if (Object.prototype.hasOwnProperty.call(counts, statusKey)) {
-                counts[statusKey] += 1;
-            }
-        });
+        if (confidenceRecords?.counts) {
+            Object.assign(counts, confidenceRecords.counts);
+        } else {
+            confidenceLocations.forEach((record) => {
+                const statusKey = this.confidenceClass(record.confidence);
+                if (Object.prototype.hasOwnProperty.call(counts, statusKey)) counts[statusKey] += 1;
+            });
+        }
 
         /**
          * Total hotspot = jumlah data yang benar-benar lolos semua filter.
@@ -1234,7 +1325,7 @@ const EmberMap = {
         /**
          * Siapkan data 12 bulan.
          */
-        const monthlyCounts = Array.from(
+        const monthlyCounts = confidenceRecords?.monthly || Array.from(
             { length: 12 },
             () => ({
                 high: 0,
@@ -1250,28 +1341,15 @@ const EmberMap = {
          * mengikuti filter tutupan lahan, FSI,
          * confidence, dan tahun.
          */
-        (confidenceRecords || confidenceLocations).forEach((record) => {
-            const month = Number(
-                String(record.date || '').slice(5, 7)
-            );
-
-            if (month < 1 || month > 12) {
-                return;
-            }
-
-            const statusKey = confidenceRecords
-                ? record.confidence_key
-                : this.confidenceClass(record.confidence);
-
-            if (
-                Object.prototype.hasOwnProperty.call(
-                    monthlyCounts[month - 1],
-                    statusKey
-                )
-            ) {
-                monthlyCounts[month - 1][statusKey] += 1;
-            }
-        });
+        if (!confidenceRecords?.monthly) {
+            confidenceLocations.forEach((record) => {
+                const month = Number(String(record.date || '').slice(5, 7));
+                const statusKey = this.confidenceClass(record.confidence);
+                if (month >= 1 && month <= 12 && Object.prototype.hasOwnProperty.call(monthlyCounts[month - 1], statusKey)) {
+                    monthlyCounts[month - 1][statusKey] += 1;
+                }
+            });
+        }
 
         /**
          * Total per bulan.
@@ -1373,7 +1451,7 @@ const EmberMap = {
         }
     },
 
-    updateClassStatistics() {
+    updateClassStatistics(filteredLocations = null) {
         const root = document.getElementById('map-class-statistics');
         if (!root) return;
         const evidence = JSON.parse(root.dataset.classEvidence || '{}');
@@ -1383,7 +1461,7 @@ const EmberMap = {
             && this.activeLandCover === 'all'
             && this.activeConfidenceKeys.size === 3
             && this.activeFsiKeys.size === 6;
-        let filtered = this.getFilteredLocations();
+        let filtered = filteredLocations || this.getFilteredLocations();
         if (this.boundarySelection.province) {
             const province = String(this.boundarySelection.province).trim().toLocaleLowerCase('id-ID');
             filtered = filtered.filter((location) => String(location.provinsi || '').trim().toLocaleLowerCase('id-ID') === province);
@@ -1825,25 +1903,38 @@ const initializeLocationDetailMap = () => {
     }
 
     mapElement.dataset.initialized = 'true';
-    const detailMap = L.map(mapElement, { scrollWheelZoom: false }).setView([latitude, longitude], 11);
+    const detailMap = L.map(mapElement, {
+        scrollWheelZoom: false,
+        preferCanvas: true,
+    }).setView([latitude, longitude], 11);
 
     L.tileLayer(
-        'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png',
+        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
         {
-            maxZoom: 20,
-            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+            maxZoom: 19,
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
         },
     ).addTo(detailMap);
 
     const confidence = location.confidence;
     const status = EmberMap.statusFor(confidence);
 
+    const hitTarget = L.circleMarker([latitude, longitude], {
+        radius: 18,
+        color: '#ffffff',
+        weight: 0,
+        fillColor: '#000000',
+        fillOpacity: 0.001,
+    });
+    hitTarget.addTo(detailMap);
+    hitTarget.bindPopup(location.name || (location.language === 'en' ? 'Location point' : 'Titik lokasi'));
     L.circleMarker([latitude, longitude], {
         radius: 10,
         color: '#ffffff',
         weight: 3,
         fillColor: status.color,
         fillOpacity: 1,
+        interactive: false,
     }).addTo(detailMap);
 };
 

@@ -21,11 +21,6 @@ class ContentController extends Controller
             ->orderBy('id')
             ->get()
             ->map(function ($location) use ($language) {
-                $location->detail_url = route('user.locations.show', [
-                    'id' => $location->id,
-                    'lang' => $language,
-                ]);
-
                 $location->confidence_class = $this->confidenceClass($location->confidence);
                 $location->fsi_class = $location->fsi_class ?: null;
                 $location->map_layer = (bool) ($location->is_nrt ?? false)
@@ -35,6 +30,25 @@ class ContentController extends Controller
                 return $location;
             });
         $spatialDataset = $statistics->spatialDataset($locations, $language);
+        $confidenceSummary = [
+            'all' => ['counts' => ['high' => 0, 'nominal' => 0, 'low' => 0], 'monthly' => array_fill(0, 12, ['high' => 0, 'nominal' => 0, 'low' => 0])],
+            'years' => [],
+        ];
+        foreach ($spatialDataset['composition']['confidence_records'] as $record) {
+            $key = $record['confidence_key'] ?? null;
+            if (! isset($confidenceSummary['all']['counts'][$key])) continue;
+            $year = substr((string) ($record['date'] ?? ''), 0, 4);
+            $month = (int) substr((string) ($record['date'] ?? ''), 5, 2) - 1;
+            $confidenceSummary['all']['counts'][$key]++;
+            if ($month >= 0 && $month < 12) $confidenceSummary['all']['monthly'][$month][$key]++;
+            if ($year !== '') {
+                if (! isset($confidenceSummary['years'][$year])) {
+                    $confidenceSummary['years'][$year] = ['counts' => ['high' => 0, 'nominal' => 0, 'low' => 0], 'monthly' => array_fill(0, 12, ['high' => 0, 'nominal' => 0, 'low' => 0])];
+                }
+                $confidenceSummary['years'][$year]['counts'][$key]++;
+                if ($month >= 0 && $month < 12) $confidenceSummary['years'][$year]['monthly'][$month][$key]++;
+            }
+        }
         $candidateData = $spatialDataset['candidate_data'];
         foreach ($locations as $location) {
             $key = $statistics->coordinateKey((float) $location->latitude, (float) $location->longitude);
@@ -42,6 +56,14 @@ class ContentController extends Controller
                 $location->collection4_candidate = $candidateData['overlap_by_coordinate'][$key];
             }
         }
+        $mapFields = array_flip([
+            'id', 'latitude', 'longitude', 'confidence', 'confidence_class', 'fsi_class', 'fsi_score',
+            'hotspot_evidence', 'historical_burn_evidence', 'land_cover_id', 'land_cover', 'context_flag',
+            'model_version', 'date', 'provinsi', 'kabupaten_kota', 'kecamatan', 'desa', 'map_layer',
+            'is_nrt', 'data_source', 'classification_status', 'source_product', 'satellite', 'frp',
+            'acq_time', 'raw_mapbiomas_class_id', 'collection4_candidate',
+        ]);
+        $mapLocations = $locations->map(fn (object $location) => array_intersect_key((array) $location, $mapFields));
         $mapFilters = $this->dashboardFilters($request);
         $mapDashboard = $statistics->dashboard($locations, $mapFilters, $language);
 
@@ -60,6 +82,7 @@ class ContentController extends Controller
 
         return view('user.map', [
             'locations' => $locations,
+            'mapLocations' => $mapLocations,
             'boundaryLayers' => $boundaryLayers,
             'mapDashboard' => $mapDashboard,
             'mapFilters' => $mapFilters,
@@ -71,6 +94,8 @@ class ContentController extends Controller
             'collection4CandidateOverlapCount' => $candidateData['overlap_count'],
             'collection4CandidateVisibleCount' => count($candidateData['points']) - $candidateData['overlap_count'],
             'spatialTotal' => $spatialDataset['composition']['total'],
+            'detailUrlTemplate' => route('user.locations.show', ['id' => '__LOCATION_ID__', 'lang' => $language]),
+            'confidenceSummary' => $confidenceSummary,
         ]);
     }
 
@@ -306,13 +331,14 @@ class ContentController extends Controller
             ->whereNotNull('latitude')
             ->whereNotNull('longitude')
             ->get();
-        $spatialDataset = app(\App\Services\EmberStatisticsService::class)
-            ->spatialDataset($locations, $this->language($request));
-        $candidateData = $spatialDataset['candidate_data'];
-        $dashboardFilters = $this->dashboardFilters($request);
         $statistics = app(\App\Services\EmberStatisticsService::class);
+        $spatialDataset = $statistics
+            ->spatialDataset($locations, $this->language($request), true);
+        $candidateData = $spatialDataset['candidate_data'];
+        $statisticsLocations = $spatialDataset['composition']['filter_locations'] ?? $locations;
+        $dashboardFilters = $this->dashboardFilters($request);
         $dashboard = $statistics
-            ->dashboard($locations, $dashboardFilters, $this->language($request));
+            ->dashboard($statisticsLocations, $dashboardFilters, $this->language($request));
         $allConfidenceFilters = ['high', 'nominal', 'low', 'unrated'];
         $allFsiFilters = ['very_low', 'low', 'moderate', 'high', 'very_high', 'unrated'];
         $filtersActive = ! empty($dashboardFilters['year'])
@@ -320,7 +346,47 @@ class ContentController extends Controller
             || $dashboardFilters['land_cover'] !== ''
             || ($dashboardFilters['confidence'] !== [] && $dashboardFilters['confidence'] !== $allConfidenceFilters)
             || ($dashboardFilters['fsi'] !== [] && $dashboardFilters['fsi'] !== $allFsiFilters);
-        $filteredLocations = $statistics->filterLocations($locations, $dashboardFilters);
+        $filteredLocations = $statistics->filterLocations($statisticsLocations, $dashboardFilters);
+        $zeroResultContext = null;
+        if ($filtersActive && $filteredLocations->isEmpty() && $dashboardFilters['fsi'] !== []) {
+            $withoutFsi = $dashboardFilters;
+            $withoutFsi['fsi'] = [];
+            $fsiCandidates = $statistics->filterLocations($statisticsLocations, $withoutFsi);
+            if ($fsiCandidates->isNotEmpty()) {
+                $fsiCounts = $fsiCandidates
+                    ->groupBy(fn (object $location) => filled($location->fsi_class ?? null)
+                        ? str_replace(' ', '_', strtolower(trim((string) $location->fsi_class)))
+                        : 'unrated')
+                    ->map(fn ($items) => $items->count());
+                $excludedFsi = $fsiCounts
+                    ->filter(fn (int $count, string $key) => ! in_array($key, $dashboardFilters['fsi'], true))
+                    ->map(fn (int $count, string $key) => [
+                        'key' => $key,
+                        'label' => $this->language($request) === 'en' ? match ($key) {
+                            'very_low' => 'Very low',
+                            'low' => 'Low',
+                            'moderate' => 'Moderate',
+                            'high' => 'High',
+                            'very_high' => 'Very high',
+                            default => 'No FSI class',
+                        } : match ($key) {
+                            'very_low' => 'Sangat rendah',
+                            'low' => 'Rendah',
+                            'moderate' => 'Sedang',
+                            'high' => 'Tinggi',
+                            'very_high' => 'Sangat tinggi',
+                            default => 'Tanpa kelas FSI',
+                        },
+                        'count' => $count,
+                    ])->values();
+                if ($excludedFsi->isNotEmpty()) {
+                    $zeroResultContext = [
+                        'relaxed_total' => $fsiCandidates->count(),
+                        'excluded_fsi' => $excludedFsi,
+                    ];
+                }
+            }
+        }
         $spatialDashboard = $spatialDataset['composition'];
         $databaseTotal = DB::table('titik_lokasi')->count();
         $historicalTotal = DB::table('titik_lokasi')
@@ -433,7 +499,7 @@ class ContentController extends Controller
 
         $years = $yearlyStatistics->pluck('year')->sort()->values();
         $unknownProvince = $this->language($request) === 'en' ? 'Unknown province' : 'Provinsi belum diketahui';
-        $provinceLocations = $filtersActive ? $filteredLocations : $locations;
+        $provinceLocations = $filtersActive ? $filteredLocations : $statisticsLocations;
         $provinceStatistics = $provinceLocations
             ->groupBy(fn (object $location) => filled($location->provinsi) ? trim($location->provinsi) : $unknownProvince)
             ->map(function ($provinceLocations, string $province) use ($years) {
@@ -463,6 +529,7 @@ class ContentController extends Controller
             'statisticsOverview' => $statisticsOverview,
             'statisticsClasses' => $statisticsClasses,
             'filtersActive' => $filtersActive,
+            'zeroResultContext' => $zeroResultContext,
             'spatialTotal' => $spatialDashboard['total'],
             'recordBreakdown' => $recordBreakdown,
             'nrtTotal' => $nrtTotal,

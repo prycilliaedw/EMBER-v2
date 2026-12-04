@@ -221,7 +221,7 @@ details > summary::-webkit-details-marker {
 
 .map-year-slider-mark-label {
     position: absolute;
-    top: 0.4rem;
+    top: 2.45rem;
     color: #334155;
     font-size: 0.55rem;
     font-weight: 700;
@@ -325,8 +325,17 @@ details > summary::-webkit-details-marker {
     translate: 0 0;
 }
 
+#ember-map.leaflet-grab {
+    cursor: default;
+}
+
+#ember-map.leaflet-dragging {
+    cursor: grabbing;
+}
+
 #ember-map .leaflet-interactive {
     cursor: pointer;
+    touch-action: manipulation;
 }
 
 #ember-map .leaflet-tooltip.ember-boundary-tooltip {

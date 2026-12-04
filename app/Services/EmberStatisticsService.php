@@ -176,7 +176,7 @@ final class EmberStatisticsService
      * @param array<int, array<string, mixed>> $candidatePoints
      * @return array<string, mixed>
      */
-    public function spatialDataset(Collection $databaseLocations, string $language = 'id'): array
+    public function spatialDataset(Collection $databaseLocations, string $language = 'id', bool $includeFilterLocations = false): array
     {
         $path = storage_path('app/ember/output/nrt_621_collection4_final_verified.csv');
         $candidateData = ['points' => [], 'overlap_by_coordinate' => [], 'overlap_count' => 0];
@@ -257,7 +257,7 @@ final class EmberStatisticsService
 
         return [
             'candidate_data' => $candidateData,
-            'composition' => $this->uniqueSpatialDataset($databaseLocations, $candidateData['points'], $language),
+            'composition' => $this->uniqueSpatialDataset($databaseLocations, $candidateData['points'], $language, $includeFilterLocations),
         ];
     }
 
@@ -291,16 +291,18 @@ final class EmberStatisticsService
         return number_format($latitude, 8, '.', '').'|'.number_format($longitude, 8, '.', '');
     }
 
-    private function uniqueSpatialDataset(Collection $databaseLocations, array $candidatePoints, string $language = 'id'): array
+    private function uniqueSpatialDataset(Collection $databaseLocations, array $candidatePoints, string $language = 'id', bool $includeFilterLocations = false): array
     {
         $definitions = $this->classDefinitions($language);
         $approvedIds = $definitions->pluck('id')->all();
+        $definitionsById = $definitions->keyBy('id')->all();
         $classCounts = array_fill_keys($approvedIds, 0);
         $classConfidence = array_fill_keys($approvedIds, ['high' => 0, 'nominal' => 0, 'low' => 0, 'unrated' => 0]);
         $confidenceCounts = ['high' => 0, 'nominal' => 0, 'low' => 0, 'unrated' => 0];
         $confidenceRecords = [];
         $unresolvedPoints = [];
         $historicalCount = 0;
+        $filterLocations = [];
         $seenHistorical = [];
         $historicalPath = storage_path('app/ember/source/EMBER_Hotspots_Enriched_Evidence_v2.csv');
 
@@ -336,6 +338,26 @@ final class EmberStatisticsService
                 $classId = $mapbiomasId !== false && $landCoverId !== false && (int) $mapbiomasId === (int) $landCoverId
                     ? (int) $landCoverId
                     : null;
+                if ($includeFilterLocations) {
+                    $validClassId = $classId !== null && in_array($classId, $approvedIds, true) ? $classId : null;
+                    $filterLocations[] = (object) [
+                        'id' => -$line,
+                        'date' => str_replace('/', '-', (string) ($row['acq_date'] ?? '')),
+                        'confidence' => $row['confidence'] ?? null,
+                        'provinsi' => $row['level_3'] ?? null,
+                        'kabupaten_kota' => $row['level_4'] ?? null,
+                        'kecamatan' => $row['level_5'] ?? null,
+                        'desa' => $row['level_6'] ?? null,
+                        'land_cover_id' => $validClassId,
+                        'land_cover' => $validClassId !== null
+                            ? ($definitionsById[$validClassId]['name'] ?? $row['land_cover'] ?? null)
+                            : ($row['land_cover'] ?? null),
+                        'classification_status' => $validClassId !== null ? 'classified' : 'unmapped_class',
+                        'fsi_class' => $validClassId !== null ? ($definitionsById[$validClassId]['fsi_class'] ?? null) : null,
+                        'data_source' => 'NASA FIRMS',
+                        'is_nrt' => false,
+                    ];
+                }
                 if ($classId !== null && in_array($classId, $approvedIds, true)) {
                     $classCounts[$classId]++;
                 } else {
@@ -372,6 +394,9 @@ final class EmberStatisticsService
                 continue;
             }
             $nonHistoricalDatabaseCount++;
+            if ($includeFilterLocations) {
+                $filterLocations[] = $location;
+            }
 
             $classId = strtolower(trim((string) ($location->classification_status ?? ''))) === 'classified'
                 ? (int) ($location->land_cover_id ?? 0)
@@ -412,6 +437,25 @@ final class EmberStatisticsService
                 continue;
             }
             $candidateAdditionalCount++;
+            if ($includeFilterLocations) {
+                $candidateClassId = filter_var($candidate['land_cover_id'] ?? null, FILTER_VALIDATE_INT);
+                $candidateClassId = $candidateClassId !== false && in_array((int) $candidateClassId, $approvedIds, true)
+                    ? (int) $candidateClassId
+                    : null;
+                $filterLocations[] = (object) [
+                    'id' => null,
+                    'date' => str_replace('/', '-', (string) ($candidate['confidence_date'] ?? '')),
+                    'confidence' => $candidate['confidence'] ?? null,
+                    'provinsi' => null,
+                    'land_cover_id' => $candidateClassId,
+                    'land_cover' => $candidate['land_cover'] ?? null,
+                    'classification_status' => $candidateClassId !== null ? 'classified' : 'unmapped_candidate',
+                    'fsi_class' => $candidateClassId !== null ? ($definitionsById[$candidateClassId]['fsi_class'] ?? null) : null,
+                    'data_source' => 'Collection 4 candidate',
+                    'is_nrt' => false,
+                    'is_candidate' => true,
+                ];
+            }
             $classId = filter_var($candidate['land_cover_id'] ?? null, FILTER_VALIDATE_INT);
             if ($classId !== false && in_array((int) $classId, $approvedIds, true)) {
                 $classCounts[(int) $classId]++;
@@ -479,6 +523,7 @@ final class EmberStatisticsService
             'historical_total' => $historicalCount,
             'nonhistorical_database_total' => $nonHistoricalDatabaseCount,
             'unresolved_points' => $unresolvedPoints,
+            ...($includeFilterLocations ? ['filter_locations' => collect($filterLocations)] : []),
         ];
     }
 

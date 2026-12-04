@@ -15,7 +15,7 @@
 @endphp
 
     <section class="relative h-[calc(100vh-6.5rem)] min-h-150 w-full overflow-hidden bg-slate-100">
-        <div class="absolute left-16 top-3 z-500 max-w-[calc(100%-5rem)] bg-white/95 px-4 py-3 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:left-20 sm:top-5 sm:max-w-[calc(100%-6.25rem)] sm:px-5 sm:py-4">
+        <div class="fixed left-16 top-[calc(6.5rem+0.75rem)] z-500 max-w-[calc(100%-5rem)] bg-white/95 px-4 py-3 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:left-20 sm:top-[calc(6.5rem+1.25rem)] sm:max-w-[calc(100%-6.25rem)] sm:px-5 sm:py-4">
             <p class="text-[10px] font-bold uppercase tracking-[0.18em] text-red-600">{{ $language === 'en' ? 'Interactive map' : 'Peta interaktif' }}</p>
             <h1 class="mt-1 text-lg font-bold tracking-tight text-slate-950 sm:text-xl">{{ $language === 'en' ? 'EMBER location distribution' : 'Persebaran lokasi EMBER' }}</h1>
             <p class="mt-1 text-[10px] text-slate-600">
@@ -25,7 +25,7 @@
             </p>
         </div>
 
-        <div id="map-drilldown-control" class="absolute right-3 top-24 z-500 w-[min(330px,calc(100%-1.5rem))] bg-white/95 p-4 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:right-5 sm:top-5">
+        <div id="map-drilldown-control" class="fixed right-3 top-[calc(6.5rem+6rem)] z-500 w-[min(330px,calc(100%-1.5rem))] bg-white/95 p-4 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:right-5 sm:top-[calc(6.5rem+1.25rem)]">
             <div class="flex items-start justify-between gap-3">
                 <div>
                     <p id="map-boundary-level" class="text-[10px] font-bold uppercase tracking-[0.16em] text-red-600">{{ $language === 'en' ? 'Province' : 'Provinsi' }}</p>
@@ -36,7 +36,7 @@
             </div>
         </div>
 
-        <section id="map-statistics-panel" data-hotspot-total="{{ $spatialDashboard['total'] }}" data-classified-total="{{ $spatialDashboard['mapped_total'] }}" data-filtered-database-total="{{ $mapDashboard['total'] }}" class="absolute right-3 top-56 z-500 max-h-[calc(100%-15rem)] w-[min(320px,calc(100%-1.5rem))] overflow-y-auto bg-white/95 p-3 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:right-5 sm:top-40 sm:max-h-[calc(100%-11rem)]" aria-label="{{ $language === 'en' ? 'Map statistics' : 'Statistik peta' }}">
+        <section id="map-statistics-panel" data-hotspot-total="{{ $spatialDashboard['total'] }}" data-classified-total="{{ $spatialDashboard['mapped_total'] }}" data-filtered-database-total="{{ $mapDashboard['total'] }}" class="fixed right-3 top-[calc(6.5rem+14rem)] z-500 max-h-[calc(100vh-21.5rem)] w-[min(320px,calc(100%-1.5rem))] overflow-y-auto bg-white/95 p-3 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:right-5 sm:top-[calc(6.5rem+10rem)] sm:max-h-[calc(100vh-17.5rem)]" aria-label="{{ $language === 'en' ? 'Map statistics' : 'Statistik peta' }}">
             <div class="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
                 <div>
                     <p class="text-[9px] font-black uppercase tracking-[0.18em] text-red-700">{{ $language === 'en' ? 'Statistics dashboard · Status statistics' : 'Dasbor statistik · Statistik status' }}</p>
@@ -45,7 +45,7 @@
                 <span id="map-statistics-period" class="bg-slate-100 px-2 py-1 text-[9px] font-black text-slate-500">{{ $language === 'en' ? 'All years' : 'Semua tahun' }}</span>
             </div>
 
-            <section id="map-confidence-statistics" data-authoritative-confidence-records="{{ json_encode($spatialDashboard['confidence_records'], JSON_HEX_APOS | JSON_HEX_QUOT) }}" class="border-b border-slate-200 py-3">
+            <section id="map-confidence-statistics" data-authoritative-confidence-summary="{{ json_encode($confidenceSummary, JSON_HEX_APOS | JSON_HEX_QUOT) }}" class="border-b border-slate-200 py-3">
                 <h3 class="text-[9px] font-black uppercase tracking-[0.16em] text-red-700">{{ $language === 'en' ? '1. NASA confidence distribution' : '1. Distribusi confidence NASA' }}</h3>
                 <p class="mt-1 text-[9px] leading-4 text-slate-500">{{ $language === 'en' ? 'High, Nominal, and Low from filtered historical/NRT NASA records only. The center count is the classifiable Confidence denominator; candidate samples, legacy points, and the non-category NASA value are excluded.' : 'High, Nominal, dan Low hanya dari record NASA historis/NRT terfilter. Angka tengah adalah penyebut Confidence yang dapat dikategorikan; sampel kandidat, titik lama, dan nilai NASA di luar kategori dikecualikan.' }}</p>
             <div class="grid grid-cols-[112px_1fr] items-center gap-4 pt-3">
@@ -143,7 +143,7 @@
             @endforeach
         </section>
 
-        <div id="map-status-filter" class="absolute bottom-28 left-3 z-500 w-[min(260px,calc(100%-1.5rem))] rounded-2xl border border-slate-200 bg-white/95 p-3 shadow-xl backdrop-blur sm:bottom-32 sm:left-5">
+        <div id="map-status-filter" class="fixed bottom-28 left-3 top-[clamp(15rem,26vh,17.5rem)] z-500 w-[min(320px,calc(100%-1.5rem))] overflow-y-auto rounded-none border border-slate-200 bg-white/95 p-3 shadow-xl ring-1 ring-slate-200 backdrop-blur sm:left-5">
             <div class="mb-2.5 flex items-center justify-between gap-3">
                 <p class="text-[10px] font-black uppercase tracking-[0.16em] text-slate-500">{{ $language === 'en' ? 'Hotspot filters' : 'Filter hotspot' }}</p>
                 <button type="button" data-map-filters-reset class="text-[10px] font-black text-red-600 transition hover:text-red-500">{{ $language === 'en' ? 'Reset' : 'Reset' }}</button>
@@ -197,7 +197,7 @@
             </label>
         </div>
 
-        <div id="map-year-filter" class="absolute bottom-7 left-3 z-550 w-[min(420px,calc(100%-1.5rem))] sm:bottom-8 sm:left-5">
+        <div id="map-year-filter" class="fixed bottom-7 left-3 z-550 w-[min(420px,calc(100%-1.5rem))] sm:bottom-8 sm:left-5">
             <div class="map-year-slider-control" style="--slider-progress: calc(100% - 1.125rem)">
                 <span class="sr-only">{{ $language === 'en' ? 'Filter locations by year' : 'Filter lokasi berdasarkan tahun' }}</span>
                 <div class="map-year-slider-track" aria-hidden="true">
@@ -238,7 +238,7 @@
                 {{ $language === 'en' ? 'No locations match the selected filters.' : 'Tidak ada titik lokasi yang sesuai dengan filter.' }}
             </div>
 
-            <aside id="map-detail-panel" data-open="false" class="map-detail-panel absolute inset-y-0 right-0 z-600 flex w-full max-w-sm flex-col bg-white shadow-2xl" aria-hidden="true" aria-label="{{ $language === 'en' ? 'Location details' : 'Detail lokasi' }}">
+            <aside id="map-detail-panel" data-open="false" class="map-detail-panel fixed bottom-0 right-0 top-[6.5rem] z-600 flex w-full max-w-sm flex-col bg-white shadow-2xl" aria-hidden="true" aria-label="{{ $language === 'en' ? 'Location details' : 'Detail lokasi' }}">
                 <div class="flex items-start justify-between gap-4 bg-slate-950 p-5 text-white">
                     <div class="min-w-0">
                         <p class="text-[10px] font-bold uppercase tracking-[0.18em] text-red-400">{{ $language === 'en' ? 'Location details' : 'Detail lokasi' }}</p>
@@ -331,7 +331,7 @@
                     </a>
                 </div>
             </aside>
-            <script id="ember-map-data" type="application/json">{!! json_encode(['language' => $language, 'locations' => $locations, 'candidates' => $collection4Candidates, 'boundaryLayers' => $boundaryLayers, 'filters' => $mapFilters], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
+            <script id="ember-map-data" type="application/json">{!! json_encode(['language' => $language, 'locations' => $mapLocations, 'candidates' => $collection4Candidates, 'boundaryLayers' => $boundaryLayers, 'filters' => $mapFilters, 'detailUrlTemplate' => $detailUrlTemplate], JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT) !!}</script>
         </div>
     </section>
 @endsection
