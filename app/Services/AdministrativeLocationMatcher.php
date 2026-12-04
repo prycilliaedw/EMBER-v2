@@ -53,10 +53,11 @@ final class AdministrativeLocationMatcher
             throw new RuntimeException('Python executable is not configured for administrative matching.');
         }
         $python = trim($python);
-        if (! str_starts_with($python, DIRECTORY_SEPARATOR) && ! preg_match('/^[A-Za-z]:[\\\\\/]/', $python)) {
+        $hasPath = str_contains($python, '/') || str_contains($python, '\\') || preg_match('/^[A-Za-z]:/', $python) === 1;
+        if ($hasPath && ! str_starts_with($python, DIRECTORY_SEPARATOR) && ! preg_match('/^[A-Za-z]:[\\\\\/]/', $python)) {
             $python = base_path(str_replace('/', DIRECTORY_SEPARATOR, $python));
         }
-        if (str_contains($python, DIRECTORY_SEPARATOR) && ! is_file($python)) {
+        if ($hasPath && ! is_file($python)) {
             throw new RuntimeException('Configured Python executable does not exist: '.$python);
         }
 

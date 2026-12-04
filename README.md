@@ -198,25 +198,32 @@ Total spasial unik = historis + database non-historis + kandidat tambahan non-ov
 
 Laravel scheduler perlu dipanggil oleh OS setiap menit. Windows dapat menggunakan Task Scheduler untuk menjalankan `php artisan schedule:run`.
 
-## 12. Instalasi dan konfigurasi
+## 12. Instalasi, konfigurasi, dan ZIP Windows
 
-Manifest proyek mensyaratkan PHP `^8.3`, Composer, Node/npm, database Laravel, dan Python dengan rasterio.
+Proyek ini adalah aplikasi Laravel; ZIP berisi kode sumber dan data, bukan aplikasi yang bisa dijalankan dengan klik ganda. Laptop penerima memerlukan PHP 8.3+, Composer, Node.js/npm, Python, dan koneksi internet untuk mengunduh dependensi. Untuk menyiapkan arsip dari checkout yang memiliki data lengkap, jalankan PowerShell:
 
 ```powershell
-composer install
+.\scripts\package-windows.ps1
+```
+
+Arsip dibuat di `dist/EMBER-v2-portable.zip`. Pembuat paket memeriksa data runtime dan memasukkan CSV historis/NRT, batas administrasi yang dipakai matcher, skrip Python, serta sepuluh raster MapBiomas authoritative. File `.env`, akun pengguna, sesi, `.git`, `vendor`, `node_modules`, dan virtual environment Python tidak dimasukkan. Snapshot SQLite berisi data operasional dan CMS dari database lokal saat paket dibuat. Aset web dibangun di laptop penerima saat menjalankan perintah instalasi di bawah.
+
+Pada laptop penerima, ekstrak ZIP lalu jalankan:
+
+```powershell
 Copy-Item .env.example .env
-php artisan key:generate
-php artisan migrate
-php artisan db:seed --class=AdminUserSeeder
+composer install
 npm install
 npm run build
+python -m pip install rasterio
+php artisan key:generate
+php artisan migrate --seed
 php artisan serve
 ```
 
-Environment penting: `NASA_FIRMS_MAP_KEY`, `NASA_FIRMS_BASE_URL`, `NASA_FIRMS_TIMEOUT_SECONDS`, `NASA_FIRMS_OVERLAP_DAYS`, `NASA_FIRMS_SCHEDULE_HOURLY`, `MAPBIOMAS_LAND_COVER_RASTER_DIRECTORY`, `MAPBIOMAS_PYTHON_EXECUTABLE`, `QUEUE_CONNECTION`, `CMS_ADMIN_EMAIL`, dan `CMS_ADMIN_PASSWORD`.
+Buka alamat yang ditampilkan `php artisan serve` (biasanya `http://127.0.0.1:8000`). `.env.example` memakai SQLite dan perintah `python` yang dicari dari PATH, bukan kredensial/path laptop pembuat ZIP. Python harus dapat mengimpor `rasterio` agar klasifikasi dari raster berjalan; tampilan dashboard memakai dataset CSV yang dibundel. Sinkronisasi data terbaru dari NASA FIRMS juga memerlukan API key milik penerima pada `NASA_FIRMS_MAP_KEY`.
 
-**Catatan:** `MAPBIOMAS_PYTHON_EXECUTABLE` perlu diisi path absolut ke `python.exe` yang dapat mengimpor rasterio. Matcher memeriksa path file tersebut; nilai default literal `python` tidak otomatis lolos validasi.
-
+Environment opsional: `NASA_FIRMS_MAP_KEY`, `NASA_FIRMS_BASE_URL`, `NASA_FIRMS_TIMEOUT_SECONDS`, `NASA_FIRMS_OVERLAP_DAYS`, `NASA_FIRMS_SCHEDULE_HOURLY`, `MAPBIOMAS_LAND_COVER_RASTER_DIRECTORY`, `MAPBIOMAS_PYTHON_EXECUTABLE`, `QUEUE_CONNECTION`, `CMS_ADMIN_EMAIL`, dan `CMS_ADMIN_PASSWORD`. `MAPBIOMAS_PYTHON_EXECUTABLE` dapat berupa `python` jika Python ada di PATH atau path executable khusus di laptop penerima.
 Perintah operasional:
 ```powershell
 php artisan schedule:list

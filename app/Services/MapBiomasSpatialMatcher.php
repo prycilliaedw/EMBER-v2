@@ -219,16 +219,28 @@ final class MapBiomasSpatialMatcher
         }
 
         $candidate = trim($candidate);
-        if (! str_starts_with($candidate, DIRECTORY_SEPARATOR) && ! preg_match('/^[A-Za-z]:[\\\\\\/]/', $candidate)) {
+        $hasPath = str_contains($candidate, '/') || str_contains($candidate, '\\') || preg_match('/^[A-Za-z]:/', $candidate) === 1;
+        if ($hasPath && ! str_starts_with($candidate, DIRECTORY_SEPARATOR) && ! preg_match('/^[A-Za-z]:[\\\\\\/]/', $candidate)) {
             $candidate = base_path(str_replace('/', DIRECTORY_SEPARATOR, $candidate));
         }
-        if (! is_file($candidate)) {
+        if ($hasPath && ! is_file($candidate)) {
             throw new RuntimeException('Configured MapBiomas Python executable does not exist: '.$candidate);
         }
 
-        $command = escapeshellarg($candidate).' -c '.escapeshellarg('import rasterio');
-        exec($command.' 2>NUL', $output, $exitCode);
-        if ($exitCode !== 0) {
+        $process = proc_open([$candidate, '-c', 'import rasterio'], [
+            0 => ['pipe', 'r'],
+            1 => ['pipe', 'w'],
+            2 => ['pipe', 'w'],
+        ], $pipes);
+        if (! is_resource($process)) {
+            throw new RuntimeException('Unable to start the configured Python executable: '.$candidate);
+        }
+        fclose($pipes[0]);
+        stream_get_contents($pipes[1]);
+        stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        if (proc_close($process) !== 0) {
             throw new RuntimeException('Configured MapBiomas Python executable cannot import rasterio: '.$candidate);
         }
         return $candidate;
